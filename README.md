@@ -25,6 +25,12 @@ Python*](https://github.com/stefano-bragaglia/mini-db-book/blob/main/docs/minidb
 The code is meant to be read: each chapter adds a feature (or tears down a simplified version and rebuilds it
 properly) and explains why the simple version wasn't enough.
 
+## Changelog
+
+- **0.2.0**: adds the `Blob` column type and widens `Value` to include `bytes` and `tuple[float, ...]`, so other
+  projects (such as *mini-rag*) can build on minidb. See [§3.8](docs/minidb-book/03-types-and-normalization.md).
+- **0.1.0**: first release.
+
 ## Status
 
 The book is complete and the code follows it chapter by chapter, through all fifteen chapters and the appendices.

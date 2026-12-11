@@ -1,5 +1,7 @@
 """Define column types: how each one normalizes and validates its values."""
 
+import base64
+import binascii
 import datetime as dt
 import math
 import re
@@ -105,10 +107,21 @@ class Type[T: Value]:
     def to_primitive(self, value: Value | None) -> Primitive:
         """Convert a canonical value into something any :class:`Format` can store.
 
+        Decimals and dates become strings, a tuple becomes a list and bytes become Base64;
+        everything else is stored as it is.
+
         :param value: a value of this type, or ``None``.
-        :return: the value itself, in the base class.
+        :return: a primitive.
         """
-        return value if not isinstance(value, Decimal | dt.date) else str(value)
+        match value:
+            case Decimal() | dt.date():
+                return str(value)
+            case tuple():
+                return list(value)
+            case bytes():
+                return base64.b64encode(value).decode("ascii")
+            case _:
+                return value
 
     def validate(self, value: object) -> None:
         """Check that ``value`` is canonical and inside the domain.
@@ -350,3 +363,48 @@ class Boolean(Type[bool]):
         if word in _TRUE or word in _FALSE:
             return word in _TRUE
         raise self.error(value)
+
+
+@dataclass(frozen=True)
+class Blob(Type[bytes]):
+    r"""Hold binary data, such as an image, optionally no longer than ``max_size`` bytes.
+
+    Any bytes-like object is accepted and stored as immutable ``bytes``. In a
+    snapshot or a log record the bytes become a Base64 string, because the
+    formats only store primitives.
+
+    >>> Blob().normalize(bytearray(b"\x00\xff"))
+    b'\x00\xff'
+    >>> Blob().to_primitive(b"hi")
+    'aGk='
+
+    :param max_size: the largest valid size in bytes; ``None`` (the default) for no limit.
+    """
+
+    max_size: int | None = None
+    exact_types: ClassVar[tuple[type, ...]] = (bytes,)
+
+    @override
+    def coerce(self, value: object) -> bytes:
+        if isinstance(value, bytes | bytearray | memoryview):
+            return bytes(value)
+        raise self.error(value, "expected bytes")
+
+    @override
+    def from_primitive(self, value: Primitive) -> bytes | None:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise self.error(value, "expected a Base64 string")
+        try:
+            result = base64.b64decode(value, validate=True)
+        except binascii.Error:
+            raise self.error(value, "not valid Base64") from None
+        self.validate(result)
+        return result
+
+    @override
+    def validate(self, value: object) -> None:
+        super().validate(value)
+        if isinstance(value, bytes) and self.max_size is not None and len(value) > self.max_size:
+            raise self.error(value, f"larger than {self.max_size} bytes")

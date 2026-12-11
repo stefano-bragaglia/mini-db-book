@@ -2,7 +2,7 @@
 
 # Appendix C — The Complete Code
 
-This is minidb as it stands at the end of the book: the package (6,242 lines in 19 modules), the example programs and the test suite, 7,176 lines in all, plus `pyproject.toml`. It is exactly the code the book's examples were run against, assembled chapter by chapter from the listings. It passes `ruff format --check`, `ruff check` and `pyrefly check` with the configuration below, and all of its doctests and tests pass on Python 3.14, both the regular and the free-threaded build. Nothing outside the standard library is needed to run it.
+This is minidb 0.2.0 as it stands at the end of the book (the `Blob` type of [§3.8](03-types-and-normalization.md#38-binary-data-the-blob-type-new-in-020) is the only change since 0.1.0): the package (6,302 lines in 19 modules), the example programs and the test suite, 7,270 lines in all, plus `pyproject.toml`. It is exactly the code the book's examples were run against, assembled chapter by chapter from the listings. It passes `ruff format --check`, `ruff check` and `pyrefly check` with the configuration below, and all of its doctests and tests pass on Python 3.14, both the regular and the free-threaded build. Nothing outside the standard library is needed to run it.
 
 ```text
 minidb-project/
@@ -50,10 +50,10 @@ The two package `__init__.py` files under `examples/` and `tests/` contain only 
 
 | File | Contents | Main chapter | Lines |
 |---|---|---|---|
-| [`src/minidb/__init__.py`](#srcminidb__init__py) | Package exports | – | 89 |
+| [`src/minidb/__init__.py`](#srcminidb__init__py) | Package exports | – | 91 |
 | [`src/minidb/errors.py`](#srcminidberrorspy) | Exceptions | [Ch. 2](02-tables-and-crud.md) | 41 |
 | [`src/minidb/values.py`](#srcminidbvaluespy) | Value types and typing helpers | [Ch. 3](03-types-and-normalization.md) | 52 |
-| [`src/minidb/types.py`](#srcminidbtypespy) | Column types | [Ch. 3](03-types-and-normalization.md) | 351 |
+| [`src/minidb/types.py`](#srcminidbtypespy) | Column types | [Ch. 3](03-types-and-normalization.md) | 409 |
 | [`src/minidb/normalizers.py`](#srcminidbnormalizerspy) | Value normalizers | [Ch. 3](03-types-and-normalization.md) | 73 |
 | [`src/minidb/schema.py`](#srcminidbschemapy) | Columns, checks, keys, foreign keys | [Ch. 4](04-constraints.md) | 281 |
 | [`src/minidb/index.py`](#srcminidbindexpy) | Index protocols, hash and sorted indexes | [Ch. 5](05-keys-and-indexes.md) | 250 |
@@ -80,7 +80,7 @@ The two package `__init__.py` files under `examples/` and `tests/` contain only 
 | [`examples/planner_speed.py`](#examplesplanner_speedpy) | Naive vs planned join | [Ch. 14](14-query-planning.md) | 61 |
 | [`examples/index_benchmark.py`](#examplesindex_benchmarkpy) | Index kinds compared | [Ch. 15](15-b-trees.md) | 51 |
 | [`examples/run_tests.py`](#examplesrun_testspy) | Run the test suite | [App. B](appendix-b-testing.md) | 14 |
-| [`tests/test_minidb.py`](#teststest_minidbpy) | The test suite | [App. B](appendix-b-testing.md) | 297 |
+| [`tests/test_minidb.py`](#teststest_minidbpy) | The test suite | [App. B](appendix-b-testing.md) | 329 |
 
 ## `pyproject.toml`
 
@@ -190,6 +190,7 @@ from minidb.sql import connect
 from minidb.storage import Format
 from minidb.storage import JsonFormat
 from minidb.storage import Storage
+from minidb.types import Blob
 from minidb.types import Boolean
 from minidb.types import Date
 from minidb.types import Integer
@@ -203,6 +204,7 @@ from minidb.uow import UnitOfWork
 
 __all__ = [
     "Avg",
+    "Blob",
     "Boolean",
     "Change",
     "Check",
@@ -308,26 +310,43 @@ from typing import Protocol
 from typing import Self
 from typing import cast
 
-type Value = bool | int | float | str | Decimal | dt.date | dt.datetime
+type Primitive = bool | int | float | str | list[Primitive] | dict[str, Primitive] | None
 type Row = dict[str, Value | None]
 
-
-class Ordered(Protocol):
-    """Describe values that can be ordered among themselves."""
-
-    def __lt__(self, other: Self, /) -> bool: ...
-    def __le__(self, other: Self, /) -> bool: ...
-    def __gt__(self, other: Self, /) -> bool: ...
-    def __ge__(self, other: Self, /) -> bool: ...
+type Value = bool | int | float | str | bytes | Decimal | dt.date | dt.datetime | tuple[float, ...]
 
 
 class Arithmetic(Protocol):
     """Describe values that support the four arithmetic operators among themselves."""
 
     def __add__(self, other: Self, /) -> Self: ...
+
     def __sub__(self, other: Self, /) -> Self: ...
+
     def __mul__(self, other: Self, /) -> Self: ...
+
     def __truediv__(self, other: Self, /) -> Self: ...
+
+
+class Ordered(Protocol):
+    """Describe values that can be ordered among themselves."""
+
+    def __lt__(self, other: Self, /) -> bool: ...
+
+    def __le__(self, other: Self, /) -> bool: ...
+
+    def __gt__(self, other: Self, /) -> bool: ...
+
+    def __ge__(self, other: Self, /) -> bool: ...
+
+
+def arithmetic(value: Value) -> Arithmetic:
+    """Return ``value``, typed as supporting arithmetic; see :func:`ordered`.
+
+    :param value: a numeric value.
+    :return: the same object.
+    """
+    return cast("Arithmetic", value)
 
 
 def ordered(value: Value | None) -> Ordered:
@@ -340,18 +359,6 @@ def ordered(value: Value | None) -> Ordered:
     :return: the same object.
     """
     return cast("Ordered", value)
-
-
-def arithmetic(value: Value) -> Arithmetic:
-    """Return ``value``, typed as supporting arithmetic; see :func:`ordered`.
-
-    :param value: a numeric value.
-    :return: the same object.
-    """
-    return cast("Arithmetic", value)
-
-
-type Primitive = bool | int | float | str | list[Primitive] | dict[str, Primitive] | None
 ```
 
 ## `src/minidb/types.py`
@@ -361,6 +368,8 @@ Column types. Developed in [Chapter 3](03-types-and-normalization.md).
 ```python
 """Define column types: how each one normalizes and validates its values."""
 
+import base64
+import binascii
 import datetime as dt
 import math
 import re
@@ -378,9 +387,37 @@ from minidb.values import Value
 if TYPE_CHECKING:
     from minidb.values import Primitive
 
+_FALSE = frozenset({"false", "f", "no", "n", "off", "0"})
+
 _INT_RE = re.compile(r"[+-]?\d+")
 _TRUE = frozenset({"true", "t", "yes", "y", "on", "1"})
-_FALSE = frozenset({"false", "f", "no", "n", "off", "0"})
+
+
+def _integral(value: object) -> int | None:
+    """Return ``value`` as an int if it is a whole float or Decimal, or a numeric string."""
+    match value:
+        case float() if value.is_integer():
+            return int(value)
+        case Decimal() if value.is_finite() and value == value.to_integral_value():
+            return int(value)
+        case str() if _INT_RE.fullmatch(value.strip()):
+            return int(value.strip())
+        case _:
+            return None
+
+
+def _to_decimal(value: object) -> Decimal | None:
+    """Return ``value`` as a Decimal, or ``None`` if it isn't a number."""
+    if isinstance(value, float):
+        return Decimal(repr(value))  # 0.1 -> Decimal('0.1'), not its binary value
+    if isinstance(value, int | Decimal) and not isinstance(value, bool):
+        return Decimal(value)
+    if isinstance(value, str):
+        try:
+            return Decimal(value.strip())
+        except InvalidOperation:
+            return None
+    return None
 
 
 class Type[T: Value]:
@@ -397,6 +434,35 @@ class Type[T: Value]:
 
     exact_types: ClassVar[tuple[type, ...]] = ()
 
+    def coerce(self, value: object) -> T:
+        """Convert a non-NULL ``value``; subclasses override this.
+
+        :param value: the input, never ``None``.
+        :return: the canonical value.
+        :raises DomainError: always, in the base class.
+        """
+        raise self.error(value)
+
+    def error(self, value: object, reason: str = "") -> DomainError:
+        """Build the error that rejects ``value``.
+
+        :param value: the rejected value.
+        :param reason: why it was rejected; empty by default.
+        :return: an exception for the caller to raise.
+        """
+        return DomainError(f"{value!r} is not a valid {self!r}" + (f": {reason}" if reason else ""))
+
+    def from_primitive(self, value: Primitive) -> T | None:
+        """Convert a stored primitive back into a canonical value, and validate it.
+
+        :param value: what :meth:`to_primitive` produced.
+        :return: the canonical value, or ``None``.
+        :raises DomainError: if the stored value is not valid for this type.
+        """
+        result = self.normalize(value)
+        self.validate(result)
+        return result
+
     def normalize(self, value: object) -> T | None:
         """Convert ``value`` to this type's canonical form.
 
@@ -406,14 +472,24 @@ class Type[T: Value]:
         """
         return None if value is None else self.coerce(value)
 
-    def coerce(self, value: object) -> T:
-        """Convert a non-NULL ``value``; subclasses override this.
+    def to_primitive(self, value: Value | None) -> Primitive:
+        """Convert a canonical value into something any :class:`Format` can store.
 
-        :param value: the input, never ``None``.
-        :return: the canonical value.
-        :raises DomainError: always, in the base class.
+        Decimals and dates become strings, a tuple becomes a list and bytes become Base64;
+        everything else is stored as it is.
+
+        :param value: a value of this type, or ``None``.
+        :return: a primitive.
         """
-        raise self.error(value)
+        match value:
+            case Decimal() | dt.date():
+                return str(value)
+            case tuple():
+                return list(value)
+            case bytes():
+                return base64.b64encode(value).decode("ascii")
+            case _:
+                return value
 
     def validate(self, value: object) -> None:
         """Check that ``value`` is canonical and inside the domain.
@@ -427,112 +503,52 @@ class Type[T: Value]:
         if value is not None and type(value) not in self.exact_types:
             raise self.error(value)
 
-    def error(self, value: object, reason: str = "") -> DomainError:
-        """Build the error that rejects ``value``.
-
-        :param value: the rejected value.
-        :param reason: why it was rejected; empty by default.
-        :return: an exception for the caller to raise.
-        """
-        return DomainError(f"{value!r} is not a valid {self!r}" + (f": {reason}" if reason else ""))
-
-    def to_primitive(self, value: Value | None) -> Primitive:
-        """Convert a canonical value into something any :class:`Format` can store.
-
-        :param value: a value of this type, or ``None``.
-        :return: the value itself, in the base class.
-        """
-        return value if not isinstance(value, Decimal | dt.date) else str(value)
-
-    def from_primitive(self, value: Primitive) -> T | None:
-        """Convert a stored primitive back into a canonical value, and validate it.
-
-        :param value: what :meth:`to_primitive` produced.
-        :return: the canonical value, or ``None``.
-        :raises DomainError: if the stored value is not valid for this type.
-        """
-        result = self.normalize(value)
-        self.validate(result)
-        return result
-
-
-def _integral(value: object) -> int | None:
-    """Return ``value`` as an int if it is a whole float or Decimal, or a numeric string."""
-    match value:
-        case float() if value.is_integer():
-            return int(value)
-        case Decimal() if value.is_finite() and value == value.to_integral_value():
-            return int(value)
-        case str() if _INT_RE.fullmatch(value.strip()):
-            return int(value.strip())
-        case _:
-            return None
-
 
 @dataclass(frozen=True)
-class Integer(Type[int]):
-    """Hold whole numbers, optionally between ``min`` and ``max``.
+class Timestamp(Type[dt.datetime]):
+    """Hold points in time: all timezone-aware (stored in UTC), or all naive.
 
-    >>> Integer(min=0).normalize(" 42 ")
-    42
+    Python refuses to compare aware and naive datetimes, so a column must
+    pick one kind.
 
-    :param min: the smallest valid value; ``None`` (the default) for no limit.
-    :param max: the largest valid value; ``None`` (the default) for no limit.
+    >>> Timestamp().normalize("2026-11-18T10:00:00+01:00")
+    datetime.datetime(2026, 11, 18, 9, 0, tzinfo=datetime.timezone.utc)
+
+    :param with_timezone: whether values must be aware; ``True`` by default.
     """
 
-    min: int | None = None
-    max: int | None = None
-    exact_types: ClassVar[tuple[type, ...]] = (int,)
+    with_timezone: bool = True
+    exact_types: ClassVar[tuple[type, ...]] = (dt.datetime,)
 
-    @override
-    def coerce(self, value: object) -> int:
-        if isinstance(value, bool):
-            raise self.error(value, "booleans are not integers")
-        if isinstance(value, int):
+    def _parse(self, value: object) -> dt.datetime:
+        if isinstance(value, dt.datetime):
             return value
-        number = _integral(value)
-        if number is None:
-            raise self.error(value)
-        return number
-
-    @override
-    def validate(self, value: object) -> None:
-        super().validate(value)
-        if isinstance(value, int):
-            if self.min is not None and value < self.min:
-                raise self.error(value, f"below minimum {self.min}")
-            if self.max is not None and value > self.max:
-                raise self.error(value, f"above maximum {self.max}")
-
-
-@dataclass(frozen=True)
-class Real(Type[float]):
-    """Hold finite floating-point numbers; NaN and infinities are rejected.
-
-    >>> Real().normalize("2.5")
-    2.5
-    """
-
-    exact_types: ClassVar[tuple[type, ...]] = (float,)
-
-    @override
-    def coerce(self, value: object) -> float:
-        if isinstance(value, bool):
-            raise self.error(value, "booleans are not numbers")
-        if isinstance(value, int | float | Decimal):
-            return float(value)
         if isinstance(value, str):
             try:
-                return float(value.strip())
+                return dt.datetime.fromisoformat(value.strip())
             except ValueError:
                 raise self.error(value) from None
         raise self.error(value)
 
     @override
+    def coerce(self, value: object) -> dt.datetime:
+        stamp = self._parse(value)
+        aware = stamp.utcoffset() is not None
+        if self.with_timezone and not aware:
+            raise self.error(value, "a timezone is required")
+        if not self.with_timezone and aware:
+            raise self.error(value, "timezone not allowed")
+        return stamp.astimezone(dt.UTC) if aware else stamp
+
+    @override
+    def to_primitive(self, value: Value | None) -> Primitive:
+        return value.isoformat() if isinstance(value, dt.datetime) else None
+
+    @override
     def validate(self, value: object) -> None:
         super().validate(value)
-        if isinstance(value, float) and not math.isfinite(value):
-            raise self.error(value, "NaN and infinities are not allowed")
+        if isinstance(value, dt.datetime) and self.with_timezone and value.utcoffset() != dt.timedelta(0):
+            raise self.error(value, "must be stored in UTC")
 
 
 @dataclass(frozen=True)
@@ -564,39 +580,33 @@ class Text(Type[str]):
 
 
 @dataclass(frozen=True)
-class Boolean(Type[bool]):
-    """Hold ``True`` or ``False``, accepting 0/1 and words such as "yes" and "off".
+class Real(Type[float]):
+    """Hold finite floating-point numbers; NaN and infinities are rejected.
 
-    >>> Boolean().normalize("Yes"), Boolean().normalize(0)
-    (True, False)
+    >>> Real().normalize("2.5")
+    2.5
     """
 
-    exact_types: ClassVar[tuple[type, ...]] = (bool,)
+    exact_types: ClassVar[tuple[type, ...]] = (float,)
 
     @override
-    def coerce(self, value: object) -> bool:
+    def coerce(self, value: object) -> float:
         if isinstance(value, bool):
-            return value
-        if value in (0, 1):
-            return value == 1
-        word = value.strip().lower() if isinstance(value, str) else None
-        if word in _TRUE or word in _FALSE:
-            return word in _TRUE
+            raise self.error(value, "booleans are not numbers")
+        if isinstance(value, int | float | Decimal):
+            return float(value)
+        if isinstance(value, str):
+            try:
+                return float(value.strip())
+            except ValueError:
+                raise self.error(value) from None
         raise self.error(value)
 
-
-def _to_decimal(value: object) -> Decimal | None:
-    """Return ``value`` as a Decimal, or ``None`` if it isn't a number."""
-    if isinstance(value, float):
-        return Decimal(repr(value))  # 0.1 -> Decimal('0.1'), not its binary value
-    if isinstance(value, int | Decimal) and not isinstance(value, bool):
-        return Decimal(value)
-    if isinstance(value, str):
-        try:
-            return Decimal(value.strip())
-        except InvalidOperation:
-            return None
-    return None
+    @override
+    def validate(self, value: object) -> None:
+        super().validate(value)
+        if isinstance(value, float) and not math.isfinite(value):
+            raise self.error(value, "NaN and infinities are not allowed")
 
 
 @dataclass(frozen=True)
@@ -642,6 +652,42 @@ class Numeric(Type[Decimal]):
 
 
 @dataclass(frozen=True)
+class Integer(Type[int]):
+    """Hold whole numbers, optionally between ``min`` and ``max``.
+
+    >>> Integer(min=0).normalize(" 42 ")
+    42
+
+    :param min: the smallest valid value; ``None`` (the default) for no limit.
+    :param max: the largest valid value; ``None`` (the default) for no limit.
+    """
+
+    min: int | None = None
+    max: int | None = None
+    exact_types: ClassVar[tuple[type, ...]] = (int,)
+
+    @override
+    def coerce(self, value: object) -> int:
+        if isinstance(value, bool):
+            raise self.error(value, "booleans are not integers")
+        if isinstance(value, int):
+            return value
+        number = _integral(value)
+        if number is None:
+            raise self.error(value)
+        return number
+
+    @override
+    def validate(self, value: object) -> None:
+        super().validate(value)
+        if isinstance(value, int):
+            if self.min is not None and value < self.min:
+                raise self.error(value, f"below minimum {self.min}")
+            if self.max is not None and value > self.max:
+                raise self.error(value, f"above maximum {self.max}")
+
+
+@dataclass(frozen=True)
 class Date(Type[dt.date]):
     """Hold calendar dates, accepting ISO strings such as ``"2026-11-18"``.
 
@@ -666,50 +712,70 @@ class Date(Type[dt.date]):
 
 
 @dataclass(frozen=True)
-class Timestamp(Type[dt.datetime]):
-    """Hold points in time: all timezone-aware (stored in UTC), or all naive.
+class Boolean(Type[bool]):
+    """Hold ``True`` or ``False``, accepting 0/1 and words such as "yes" and "off".
 
-    Python refuses to compare aware and naive datetimes, so a column must
-    pick one kind.
-
-    >>> Timestamp().normalize("2026-11-18T10:00:00+01:00")
-    datetime.datetime(2026, 11, 18, 9, 0, tzinfo=datetime.timezone.utc)
-
-    :param with_timezone: whether values must be aware; ``True`` by default.
+    >>> Boolean().normalize("Yes"), Boolean().normalize(0)
+    (True, False)
     """
 
-    with_timezone: bool = True
-    exact_types: ClassVar[tuple[type, ...]] = (dt.datetime,)
+    exact_types: ClassVar[tuple[type, ...]] = (bool,)
 
     @override
-    def coerce(self, value: object) -> dt.datetime:
-        stamp = self._parse(value)
-        aware = stamp.utcoffset() is not None
-        if self.with_timezone and not aware:
-            raise self.error(value, "a timezone is required")
-        if not self.with_timezone and aware:
-            raise self.error(value, "timezone not allowed")
-        return stamp.astimezone(dt.UTC) if aware else stamp
-
-    def _parse(self, value: object) -> dt.datetime:
-        if isinstance(value, dt.datetime):
+    def coerce(self, value: object) -> bool:
+        if isinstance(value, bool):
             return value
-        if isinstance(value, str):
-            try:
-                return dt.datetime.fromisoformat(value.strip())
-            except ValueError:
-                raise self.error(value) from None
+        if value in (0, 1):
+            return value == 1
+        word = value.strip().lower() if isinstance(value, str) else None
+        if word in _TRUE or word in _FALSE:
+            return word in _TRUE
         raise self.error(value)
+
+
+@dataclass(frozen=True)
+class Blob(Type[bytes]):
+    r"""Hold binary data, such as an image, optionally no longer than ``max_size`` bytes.
+
+    Any bytes-like object is accepted and stored as immutable ``bytes``. In a
+    snapshot or a log record the bytes become a Base64 string, because the
+    formats only store primitives.
+
+    >>> Blob().normalize(bytearray(b"\x00\xff"))
+    b'\x00\xff'
+    >>> Blob().to_primitive(b"hi")
+    'aGk='
+
+    :param max_size: the largest valid size in bytes; ``None`` (the default) for no limit.
+    """
+
+    max_size: int | None = None
+    exact_types: ClassVar[tuple[type, ...]] = (bytes,)
+
+    @override
+    def coerce(self, value: object) -> bytes:
+        if isinstance(value, bytes | bytearray | memoryview):
+            return bytes(value)
+        raise self.error(value, "expected bytes")
+
+    @override
+    def from_primitive(self, value: Primitive) -> bytes | None:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise self.error(value, "expected a Base64 string")
+        try:
+            result = base64.b64decode(value, validate=True)
+        except binascii.Error:
+            raise self.error(value, "not valid Base64") from None
+        self.validate(result)
+        return result
 
     @override
     def validate(self, value: object) -> None:
         super().validate(value)
-        if isinstance(value, dt.datetime) and self.with_timezone and value.utcoffset() != dt.timedelta(0):
-            raise self.error(value, "must be stored in UTC")
-
-    @override
-    def to_primitive(self, value: Value | None) -> Primitive:
-        return value.isoformat() if isinstance(value, dt.datetime) else None
+        if isinstance(value, bytes) and self.max_size is not None and len(value) > self.max_size:
+            raise self.error(value, f"larger than {self.max_size} bytes")
 ```
 
 ## `src/minidb/normalizers.py`
@@ -7257,6 +7323,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from minidb import Blob
 from minidb import CheckError
 from minidb import Column
 from minidb import Database
@@ -7294,17 +7361,6 @@ def expect(error: type[BaseException], context: str = "") -> Iterator[None]:
 
 
 # -- an integrity checker: the invariants every test can assert ------------------------------
-def check_integrity(db: Database) -> None:
-    """Raise AssertionError if any index, key or reference is inconsistent."""
-    for t in db.tables.values():
-        for index in t.indexes.values():
-            _check_index(t, index)
-        for row in t.rows.values():
-            t.schema.prepare_row({}, base=row)  # re-runs NOT NULL and CHECKs
-    for fk in db.foreign_keys:
-        _check_references(db, fk)
-
-
 def _check_index(t: Table, index: Index) -> None:
     """Rebuild the index's expected contents from the rows, and compare."""
     expected: dict[tuple[object, ...], set[int]] = {}
@@ -7325,6 +7381,17 @@ def _check_references(db: Database, fk: ForeignKey) -> None:
         assert key is None or parent.lookup(key), f"{fk.name}: orphan {row}"
 
 
+def check_integrity(db: Database) -> None:
+    """Raise AssertionError if any index, key or reference is inconsistent."""
+    for t in db.tables.values():
+        for index in t.indexes.values():
+            _check_index(t, index)
+        for row in t.rows.values():
+            t.schema.prepare_row({}, base=row)  # re-runs NOT NULL and CHECKs
+    for fk in db.foreign_keys:
+        _check_references(db, fk)
+
+
 # -- unit tests -----------------------------------------------------------------------------
 class TypeTests(unittest.TestCase):
     def test_integer_rejects_bool(self) -> None:
@@ -7343,6 +7410,37 @@ class TypeTests(unittest.TestCase):
         ]:
             value = t.normalize(raw)
             assert t.from_primitive(t.to_primitive(value)) == value
+
+    def test_blob_accepts_bytes_like_and_round_trips(self) -> None:
+        value = Blob().normalize(bytearray(b"\x00\xff\x10"))
+        assert value == b"\x00\xff\x10"
+        assert Blob().from_primitive(Blob().to_primitive(value)) == value
+
+    def test_blob_rejects_text_oversize_and_bad_base64(self) -> None:
+        with expect(DomainError):
+            Blob().normalize("not bytes")
+        with expect(DomainError):
+            Blob(max_size=2).validate(b"abc")
+        with expect(DomainError):
+            Blob().from_primitive("***")
+
+
+class BlobPersistenceTests(unittest.TestCase):
+    def test_blob_survives_a_restart(self) -> None:
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder)
+        payload = bytes(range(256)) * 4
+        for step in ("write", "read"):
+            db = Database()
+            db.create_table("img", [Column("id", Integer()), Column("data", Blob())], primary_key="id")
+            db.attach(Storage(folder, sync=False))
+            if step == "write":
+                db.insert("img", {"id": 1, "data": payload})
+                db.checkpoint()
+                db.insert("img", {"id": 2, "data": b"after the snapshot"})
+            else:
+                assert [r["data"] for r in db.select("img")] == [payload, b"after the snapshot"]
+            db.close()
 
 
 # -- property-based: compare a data structure with a trivially correct model -----------------
@@ -7373,34 +7471,13 @@ class BTreeProperties(unittest.TestCase):
 
 
 # -- model-based: random operations on minidb and on a dict, compared after each step ----------
-class UsersModel:
-    """Predict, with a plain dict, what minidb should do with a ``users`` table."""
-
-    def __init__(self) -> None:
-        self.rows: dict[int, Row] = {}
-
-    def insert(self, row: Row) -> type[Exception] | None:
-        if int(row["age"] or 0) < 0:
-            return CheckError
-        if row["id"] in self.rows or any(r["email"] == row["email"] for r in self.rows.values()):
-            return UniqueError
-        self.rows[int(row["id"] or 0)] = row
-        return None
-
-    def update(self, row: Row) -> type[Exception] | None:
-        uid = int(row["id"] or 0)
-        if uid not in self.rows:
-            return None
-        if int(row["age"] or 0) < 0:
-            return CheckError
-        if any(r["email"] == row["email"] and i != uid for i, r in self.rows.items()):
-            return UniqueError
-        self.rows[uid] = self.rows[uid] | row
-        return None
-
-    def delete(self, row: Row) -> type[Exception] | None:
-        self.rows.pop(int(row["id"] or 0), None)
-        return None
+def _actions(db: Database, row: Row) -> dict[str, Callable[[], object]]:
+    changes = {"email": row["email"], "age": row["age"]}
+    return {
+        "insert": lambda: db.insert("users", row),
+        "update": lambda: db.update("users", changes, {"id": row["id"]}),
+        "delete": lambda: db.delete("users", {"id": row["id"]}),
+    }
 
 
 def _users_db() -> Database:
@@ -7413,15 +7490,6 @@ def _users_db() -> Database:
     )
     db.create_index("users", "by_age", ["age"], kind="btree")
     return db
-
-
-def _actions(db: Database, row: Row) -> dict[str, Callable[[], object]]:
-    changes = {"email": row["email"], "age": row["age"]}
-    return {
-        "insert": lambda: db.insert("users", row),
-        "update": lambda: db.update("users", changes, {"id": row["id"]}),
-        "delete": lambda: db.delete("users", {"id": row["id"]}),
-    }
 
 
 class ModelBasedTest(unittest.TestCase):
@@ -7446,19 +7514,42 @@ class ModelBasedTest(unittest.TestCase):
         check_integrity(db)
 
 
+class UsersModel:
+    """Predict, with a plain dict, what minidb should do with a ``users`` table."""
+
+    def __init__(self) -> None:
+        self.rows: dict[int, Row] = {}
+
+    def delete(self, row: Row) -> type[Exception] | None:
+        self.rows.pop(int(row["id"] or 0), None)
+        return None
+
+    def insert(self, row: Row) -> type[Exception] | None:
+        if int(row["age"] or 0) < 0:
+            return CheckError
+        if row["id"] in self.rows or any(r["email"] == row["email"] for r in self.rows.values()):
+            return UniqueError
+        self.rows[int(row["id"] or 0)] = row
+        return None
+
+    def update(self, row: Row) -> type[Exception] | None:
+        uid = int(row["id"] or 0)
+        if uid not in self.rows:
+            return None
+        if int(row["age"] or 0) < 0:
+            return CheckError
+        if any(r["email"] == row["email"] and i != uid for i, r in self.rows.items()):
+            return UniqueError
+        self.rows[uid] = self.rows[uid] | row
+        return None
+
+
 # -- concurrency: invariants, fairness ----------------------------------------------------------
 def _move(uow: UnitOfWork, a: int, b: int) -> None:
     src, dst = uow.find("acct", {"id": a})[0], uow.find("acct", {"id": b})[0]
     if int(src["bal"] or 0) >= 10:
         src["bal"] = int(src["bal"] or 0) - 10
         dst["bal"] = int(dst["bal"] or 0) + 10
-
-
-def _transfers(db: Database, seed: int) -> None:
-    rnd = random.Random(seed)  # noqa: S311 - test data
-    for _ in range(100):
-        a, b = rnd.sample(range(5), 2)
-        db.transaction(lambda uow, a=a, b=b: _move(uow, a, b))
 
 
 def _reader(lock: FairRWLock, stop: threading.Event, offset: float) -> None:
@@ -7468,20 +7559,14 @@ def _reader(lock: FairRWLock, stop: threading.Event, offset: float) -> None:
             time.sleep(0.005)
 
 
-class ConcurrencyTests(unittest.TestCase):
-    def test_transfers_preserve_total(self) -> None:
-        db = Database()
-        db.create_table("acct", [Column("id", Integer()), Column("bal", Integer(min=0))], primary_key="id")
-        for i in range(5):
-            db.insert("acct", {"id": i, "bal": 100})
-        threads = [threading.Thread(target=_transfers, args=(db, s)) for s in range(6)]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join()
-        assert sum(int(r["bal"] or 0) for r in db.select("acct")) == 500
-        check_integrity(db)
+def _transfers(db: Database, seed: int) -> None:
+    rnd = random.Random(seed)  # noqa: S311 - test data
+    for _ in range(100):
+        a, b = rnd.sample(range(5), 2)
+        db.transaction(lambda uow, a=a, b=b: _move(uow, a, b))
 
+
+class ConcurrencyTests(unittest.TestCase):
     def test_fair_lock_bounds_writer_wait(self) -> None:
         lock, stop = FairRWLock(), threading.Event()
         readers = [threading.Thread(target=_reader, args=(lock, stop, i * 0.002)) for i in range(4)]
@@ -7496,17 +7581,30 @@ class ConcurrencyTests(unittest.TestCase):
             r.join()
         assert waited < 0.1  # a reader-preferring lock would wait until stop
 
+    def test_transfers_preserve_total(self) -> None:
+        db = Database()
+        db.create_table("acct", [Column("id", Integer()), Column("bal", Integer(min=0))], primary_key="id")
+        for i in range(5):
+            db.insert("acct", {"id": i, "bal": 100})
+        threads = [threading.Thread(target=_transfers, args=(db, s)) for s in range(6)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        assert sum(int(r["bal"] or 0) for r in db.select("acct")) == 500
+        check_integrity(db)
+
 
 # -- crash recovery: every possible torn write recovers to a prefix of the commits --------------
+def _ids(db: Database) -> list[int]:
+    return sorted(int(r["id"] or 0) for r in db.select("t"))
+
+
 def _open(path: str) -> Database:
     db = Database()
     db.create_table("t", [Column("id", Integer()), Column("v", Text())], primary_key="id")
     db.attach(Storage(path, sync=False))
     return db
-
-
-def _ids(db: Database) -> list[int]:
-    return sorted(int(r["id"] or 0) for r in db.select("t"))
 
 
 def _write_history(folder: str) -> list[list[int]]:

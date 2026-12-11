@@ -9,7 +9,7 @@ from typing import cast
 type Primitive = bool | int | float | str | list[Primitive] | dict[str, Primitive] | None
 type Row = dict[str, Value | None]
 
-type Value = bool | int | float | str | Decimal | dt.date | dt.datetime
+type Value = bool | int | float | str | bytes | Decimal | dt.date | dt.datetime | tuple[float, ...]
 
 
 class Arithmetic(Protocol):

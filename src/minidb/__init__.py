@@ -32,6 +32,7 @@ from minidb.sql import connect
 from minidb.storage import Format
 from minidb.storage import JsonFormat
 from minidb.storage import Storage
+from minidb.types import Blob
 from minidb.types import Boolean
 from minidb.types import Date
 from minidb.types import Integer
@@ -45,6 +46,7 @@ from minidb.uow import UnitOfWork
 
 __all__ = [
     "Avg",
+    "Blob",
     "Boolean",
     "Change",
     "Check",

@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from minidb import Blob
 from minidb import CheckError
 from minidb import Column
 from minidb import Database
@@ -96,6 +97,37 @@ class TypeTests(unittest.TestCase):
         ]:
             value = t.normalize(raw)
             assert t.from_primitive(t.to_primitive(value)) == value
+
+    def test_blob_accepts_bytes_like_and_round_trips(self) -> None:
+        value = Blob().normalize(bytearray(b"\x00\xff\x10"))
+        assert value == b"\x00\xff\x10"
+        assert Blob().from_primitive(Blob().to_primitive(value)) == value
+
+    def test_blob_rejects_text_oversize_and_bad_base64(self) -> None:
+        with expect(DomainError):
+            Blob().normalize("not bytes")
+        with expect(DomainError):
+            Blob(max_size=2).validate(b"abc")
+        with expect(DomainError):
+            Blob().from_primitive("***")
+
+
+class BlobPersistenceTests(unittest.TestCase):
+    def test_blob_survives_a_restart(self) -> None:
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder)
+        payload = bytes(range(256)) * 4
+        for step in ("write", "read"):
+            db = Database()
+            db.create_table("img", [Column("id", Integer()), Column("data", Blob())], primary_key="id")
+            db.attach(Storage(folder, sync=False))
+            if step == "write":
+                db.insert("img", {"id": 1, "data": payload})
+                db.checkpoint()
+                db.insert("img", {"id": 2, "data": b"after the snapshot"})
+            else:
+                assert [r["data"] for r in db.select("img")] == [payload, b"after the snapshot"]
+            db.close()
 
 
 # -- property-based: compare a data structure with a trivially correct model -----------------

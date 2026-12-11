@@ -1,6 +1,6 @@
 [project]
 name = "minidb-book"
-version = "0.1.0"
+version = "0.2.0"
 description = "A small relational database in pure Python, built one subsystem at a time in an accompanying book"
 readme = "README.md"
 authors = [

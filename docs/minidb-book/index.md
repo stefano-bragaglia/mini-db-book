@@ -19,6 +19,9 @@ This book builds **minidb**, a small but real relational database, one subsystem
 
 Every code listing was assembled into a working package chapter by chapter, and every interactive example was run against it, on both the regular and the free-threaded (`python3.14t`) builds of Python 3.14. The code is formatted and linted with **ruff** (every rule enabled) and type-checked with **pyrefly** in strict mode; it uses generics (PEP 695 syntax) and protocols throughout, and every module, class and function has a reStructuredText docstring, with doctests that are run too.
 
+> **What's new in 0.2.0.** The `Blob` column type, and a wider `Value` alias, were added so that other projects can
+> build on minidb. Nothing in the original chapters changes; see [§3.8](03-types-and-normalization.md#38-binary-data-the-blob-type-new-in-020).
+
 ### Who it's for
 
 You should be comfortable with Python: classes, dataclasses, generators, context managers and basic threading. You don't need any database theory; it's introduced as it's needed, with references to the original papers.
@@ -51,7 +54,7 @@ flowchart LR
 - **[Chapter 2 — Tables and CRUD, Version 1](02-tables-and-crud.md)**
   <br/>[Errors first](02-tables-and-crud.md#21-errors-first) · [Rows and rowids](02-tables-and-crud.md#22-rows-and-rowids) · [The `Table` class](02-tables-and-crud.md#23-the-table-class) · [The `Database` façade](02-tables-and-crud.md#24-the-database-façade) · [Taking it for a spin](02-tables-and-crud.md#25-taking-it-for-a-spin) · [What we have, and what's missing](02-tables-and-crud.md#26-what-we-have-and-whats-missing)
 - **[Chapter 3 — Types and Normalization](03-types-and-normalization.md)**
-  <br/>[Domain errors](03-types-and-normalization.md#31-domain-errors) · [The `Type` base class](03-types-and-normalization.md#32-the-type-base-class) · [Column normalizers](03-types-and-normalization.md#33-column-normalizers) · [Columns and table schemas](03-types-and-normalization.md#34-columns-and-table-schemas) · [Tables with schemas](03-types-and-normalization.md#35-tables-with-schemas) · [Trying it out](03-types-and-normalization.md#36-trying-it-out) · [Normalization, the *other* meaning](03-types-and-normalization.md#37-normalization-the-other-meaning)
+  <br/>[Domain errors](03-types-and-normalization.md#31-domain-errors) · [The `Type` base class](03-types-and-normalization.md#32-the-type-base-class) · [Column normalizers](03-types-and-normalization.md#33-column-normalizers) · [Columns and table schemas](03-types-and-normalization.md#34-columns-and-table-schemas) · [Tables with schemas](03-types-and-normalization.md#35-tables-with-schemas) · [Trying it out](03-types-and-normalization.md#36-trying-it-out) · [Normalization, the *other* meaning](03-types-and-normalization.md#37-normalization-the-other-meaning) · [Binary data: `Blob` (0.2.0)](03-types-and-normalization.md#38-binary-data-the-blob-type-new-in-020)
 
 ### Part II — Integrity
 

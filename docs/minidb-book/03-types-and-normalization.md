@@ -920,6 +920,130 @@ minidb.errors.DomainError: users.age: 'thirty' is not a valid Integer(min=0, max
 
 Database people use "normalization" for a second, unrelated idea: **schema normalization**, Codd's normal forms ([Codd 1972](references.md#codd1972); a friendly guide is [Kent 1983](references.md#kent1983)). It's about structuring *tables* so that every fact is stored once. For example, a customer's address belongs in the `customers` table, not repeated in every row of `orders`. A database engine can't do schema normalization for you. It's a design activity. What the engine *can* do is make the normalized design pleasant to use, with keys ([Chapter 5](05-keys-and-indexes.md)), foreign keys ([Chapter 6](06-referential-integrity.md)) and fast joins ([Chapters 7](07-query-primitives.md) and [14](14-query-planning.md)). Exercise 7 below invites you to try it by hand.
 
+## 3.8 Binary data: the `Blob` type (new in 0.2.0)
+
+> **Note for readers of version 0.1.0.** This section was added when minidb reached version 0.2.0. Nothing in
+> Chapters 1–15 changes. Version 0.2.0 only opens two doors that a follow-up project needs: columns that hold
+> **binary data**, and values that are **tuples of floats**. The follow-up is [*mini-rag*](https://github.com/stefano-bragaglia/mini-rag-book),
+> which stores images and embedding vectors in minidb tables.
+
+Two changes make this possible. First, the `Value` alias admits the two new kinds of value:
+
+```python
+# src/minidb/values.py (replace Value)
+type Value = bool | int | float | str | bytes | Decimal | dt.date | dt.datetime | tuple[float, ...]
+```
+
+Second, the base `Type.to_primitive` learns to turn them into primitives, because snapshots and log records only
+hold JSON-like data. Bytes become Base64 text, and a tuple becomes a list:
+
+```python
+# src/minidb/types.py (replace Type.to_primitive)
+    def to_primitive(self, value: Value | None) -> Primitive:
+        """Convert a canonical value into something any :class:`Format` can store.
+
+        Decimals and dates become strings, a tuple becomes a list and bytes become Base64;
+        everything else is stored as it is.
+
+        :param value: a value of this type, or ``None``.
+        :return: a primitive.
+        """
+        match value:
+            case Decimal() | dt.date():
+                return str(value)
+            case tuple():
+                return list(value)
+            case bytes():
+                return base64.b64encode(value).decode("ascii")
+            case _:
+                return value
+```
+
+```python
+# src/minidb/types.py (imports)
+import base64
+import binascii
+```
+
+`Blob` then follows the same recipe as every other type (see [§3.2](#32-the-type-base-class)): accept
+bytes-like input, reject everything else, check a size limit, and decode Base64 when reading a stored value:
+
+```python
+# src/minidb/types.py (append)
+@dataclass(frozen=True)
+class Blob(Type[bytes]):
+    r"""Hold binary data, such as an image, optionally no longer than ``max_size`` bytes.
+
+    Any bytes-like object is accepted and stored as immutable ``bytes``. In a
+    snapshot or a log record the bytes become a Base64 string, because the
+    formats only store primitives.
+
+    >>> Blob().normalize(bytearray(b"\x00\xff"))
+    b'\x00\xff'
+    >>> Blob().to_primitive(b"hi")
+    'aGk='
+
+    :param max_size: the largest valid size in bytes; ``None`` (the default) for no limit.
+    """
+
+    max_size: int | None = None
+    exact_types: ClassVar[tuple[type, ...]] = (bytes,)
+
+    @override
+    def coerce(self, value: object) -> bytes:
+        if isinstance(value, bytes | bytearray | memoryview):
+            return bytes(value)
+        raise self.error(value, "expected bytes")
+
+    @override
+    def from_primitive(self, value: Primitive) -> bytes | None:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise self.error(value, "expected a Base64 string")
+        try:
+            result = base64.b64decode(value, validate=True)
+        except binascii.Error:
+            raise self.error(value, "not valid Base64") from None
+        self.validate(result)
+        return result
+
+    @override
+    def validate(self, value: object) -> None:
+        super().validate(value)
+        if isinstance(value, bytes) and self.max_size is not None and len(value) > self.max_size:
+            raise self.error(value, f"larger than {self.max_size} bytes")
+```
+
+```python
+# src/minidb/__init__.py (imports and __all__)
+from minidb.types import Blob
+# ... and add "Blob" to __all__
+```
+
+Try it, including a restart:
+
+```python
+>>> from minidb import *
+>>> import tempfile
+>>> folder = tempfile.mkdtemp()
+>>> def open_db() -> Database:
+...     db = Database()
+...     _ = db.create_table("img", [Column("id", Integer()), Column("data", Blob(max_size=1024))], primary_key="id")
+...     db.attach(Storage(folder, sync=False))
+...     return db
+>>> db = open_db()
+>>> db.insert("img", {"id": 1, "data": bytearray(b"\x89PNG")})
+1
+>>> db.close()
+>>> open_db().get("img", 1)["data"]
+b'\x89PNG'
+```
+
+**Why Base64?** The pluggable `Format` of [Chapter 13](13-persistence.md) turns *primitives* into bytes, and JSON has no
+bytes. Base64 costs a third more space, but it works with every format. A binary format could store raw bytes
+instead; that's a good exercise.
+
 ## Questions and exercises
 
 1. Why does `validate` check `type(value) in exact_types` rather than `isinstance`? Give two values that would sneak through with `isinstance`.
